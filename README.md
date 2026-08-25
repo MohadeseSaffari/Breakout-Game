@@ -171,7 +171,7 @@ Main project files include:
 ```text
 breakout_uart.asm   -> Assembly game
 Proteus project     -> Hardware simulation
-BREAKOUT.EXE        -> Executable file
+buart.EXE        -> Executable file
 Breakout.hex        -> the machine code that the STM32 executes
 ```
 
