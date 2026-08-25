@@ -1,0 +1,1163 @@
+.MODEL SMALL
+.STACK 100H
+
+.DATA
+    SCREEN_W        DW 320
+    SCREEN_H        DW 200
+
+    LEFT_WALL       DW 10
+    RIGHT_WALL      DW 309
+    TOP_WALL        DW 25
+    BOTTOM_LIMIT    DW 199
+
+    PADDLE_X        DW 140
+    PADDLE_Y        DW 185
+    PADDLE_W        DW 42
+    PADDLE_H        DW 5
+    PADDLE_SPEED    DW 7
+    PADDLE_COLOR    DB 0FH
+
+    BALL_X          DW 158
+    BALL_Y          DW 170
+    BALL_SIZE       DW 5
+    BALL_DX         DW 1
+    BALL_DY         DW -1
+    BALL_COLOR      DB 0EH
+
+    SCORE           DW 0
+    WIN_SCORE       DW 30
+    GAME_OVER       DB 0
+    WIN_FLAG        DB 0
+    QUIT_FLAG       DB 0
+    RANDOM_SEED     DW 1
+
+    LAST_SENT_SCORE DW 0FFFFH
+    SERIAL_COMMAND  DB 'S'
+
+    BLOCK_COUNT     EQU 24
+    BLOCK_W         EQU 40
+    BLOCK_H         EQU 8
+
+    BLOCK_X         DW 16, 64, 112, 160, 208, 256
+                    DW 16, 64, 112, 160, 208, 256
+                    DW 16, 64, 112, 160, 208, 256
+                    DW 16, 64, 112, 160, 208, 256
+    BLOCK_Y         DW 40, 40, 40, 40, 40, 40
+                    DW 56, 56, 56, 56, 56, 56
+                    DW 72, 72, 72, 72, 72, 72
+                    DW 88, 88, 88, 88, 88, 88
+    BLOCK_HP        DB BLOCK_COUNT DUP(1)
+    BLOCK_ACTIVE    DB BLOCK_COUNT DUP(1)
+
+    DIGIT_PATTERNS  DB 04H, 0CH, 04H, 04H, 04H, 04H, 0EH   ; 1
+                    DB 0EH, 11H, 01H, 02H, 04H, 08H, 1FH   ; 2
+                    DB 1EH, 01H, 01H, 0EH, 01H, 01H, 1EH   ; 3
+                    DB 02H, 06H, 0AH, 12H, 1FH, 02H, 02H   ; 4
+                    DB 1FH, 10H, 10H, 1EH, 01H, 01H, 1EH   ; 5
+
+    SCORE_MSG       DB 'SCORE: $'
+    TITLE_MSG       DB 'MICRO BREAKOUT$'
+    START_MSG       DB 'PRESS SPACE TO START$'
+    MENU_QUIT_MSG   DB 'PRESS Q TO QUIT$'
+    GAME_OVER_MSG   DB 'GAME OVER! PRESS ANY KEY.$'
+    WIN_MSG         DB 'YOU WIN! PRESS ANY KEY.$'
+
+.CODE
+
+MAIN PROC FAR
+    MOV AX, @DATA
+    MOV DS, AX
+
+    CALL SERIAL_INIT
+    CALL SET_GRAPHICS
+    CALL SHOW_START_MENU
+    CMP QUIT_FLAG, 1
+    JE PROGRAM_EXIT
+
+    CALL SEND_STATE_PLAYING
+    CALL SEND_SCORE_IF_CHANGED
+
+    CALL INIT_BLOCKS
+    CALL DRAW_STATIC_SCENE
+    CALL DRAW_PADDLE
+    CALL DRAW_BALL
+
+GAME_LOOP:
+    CMP GAME_OVER, 1
+    JE GAME_OVER_STATE
+
+    CMP WIN_FLAG, 1
+    JE WIN_STATE
+
+    CALL READ_INPUT
+    CALL READ_SERIAL_INPUT
+
+    CMP QUIT_FLAG, 1
+    JE PROGRAM_EXIT
+
+    CALL UPDATE_BALL
+    CALL CHECK_WIN
+    CALL DRAW_SCORE
+    CALL SEND_SCORE_IF_CHANGED
+    CALL FRAME_DELAY
+    JMP GAME_LOOP
+
+GAME_OVER_STATE:
+    CALL SEND_STATE_GAME_OVER
+    CALL SHOW_GAME_OVER
+    JMP PROGRAM_EXIT
+
+WIN_STATE:
+    CALL SEND_STATE_WIN
+    CALL SHOW_WIN
+
+PROGRAM_EXIT:
+    MOV AX, 0003H
+    INT 10H
+    MOV AX, 4C00H
+    INT 21H
+MAIN ENDP
+
+
+; ------------------------------------------------------------
+; Video and scene
+; ------------------------------------------------------------
+
+SET_GRAPHICS PROC
+    MOV AX, 0013H
+    INT 10H
+    RET
+SET_GRAPHICS ENDP
+
+
+SHOW_START_MENU PROC
+    CALL CLEAR_SCREEN
+
+    MOV AH, 02H
+    MOV BH, 0
+    MOV DH, 8
+    MOV DL, 13
+    INT 10H
+    LEA DX, TITLE_MSG
+    MOV AH, 09H
+    INT 21H
+
+    MOV AH, 02H
+    MOV BH, 0
+    MOV DH, 12
+    MOV DL, 10
+    INT 10H
+    LEA DX, START_MSG
+    MOV AH, 09H
+    INT 21H
+
+    MOV AH, 02H
+    MOV BH, 0
+    MOV DH, 14
+    MOV DL, 13
+    INT 10H
+    LEA DX, MENU_QUIT_MSG
+    MOV AH, 09H
+    INT 21H
+
+SSM_WAIT:
+    MOV AH, 00H
+    INT 16H
+    CMP AL, ' '
+    JE SSM_DONE
+    CMP AL, 'q'
+    JE SSM_QUIT
+    CMP AL, 'Q'
+    JNE SSM_WAIT
+SSM_QUIT:
+    MOV QUIT_FLAG, 1
+SSM_DONE:
+    RET
+SHOW_START_MENU ENDP
+
+
+DRAW_STATIC_SCENE PROC
+    CALL CLEAR_SCREEN
+    CALL DRAW_BORDERS
+    CALL DRAW_ALL_BLOCKS
+    CALL DRAW_SCORE
+    RET
+DRAW_STATIC_SCENE ENDP
+
+
+CLEAR_SCREEN PROC
+    PUSH AX
+    PUSH CX
+    PUSH DI
+    PUSH ES
+
+    MOV AX, 0A000H
+    MOV ES, AX
+    XOR DI, DI
+    XOR AX, AX
+    MOV CX, 32000
+    REP STOSW
+
+    POP ES
+    POP DI
+    POP CX
+    POP AX
+    RET
+CLEAR_SCREEN ENDP
+
+
+DRAW_BORDERS PROC
+    MOV CX, LEFT_WALL
+    MOV DX, TOP_WALL
+DB_TOP:
+    MOV AL, 0FH
+    CALL PUT_PIXEL
+    INC CX
+    CMP CX, RIGHT_WALL
+    JLE DB_TOP
+
+    MOV CX, LEFT_WALL
+    MOV DX, TOP_WALL
+DB_LEFT:
+    MOV AL, 0FH
+    CALL PUT_PIXEL
+    INC DX
+    CMP DX, BOTTOM_LIMIT
+    JLE DB_LEFT
+
+    MOV CX, RIGHT_WALL
+    MOV DX, TOP_WALL
+DB_RIGHT:
+    MOV AL, 0FH
+    CALL PUT_PIXEL
+    INC DX
+    CMP DX, BOTTOM_LIMIT
+    JLE DB_RIGHT
+    RET
+DRAW_BORDERS ENDP
+
+
+PUT_PIXEL PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+    MOV AH, 0CH
+    MOV BH, 0
+    INT 10H
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+PUT_PIXEL ENDP
+
+
+DRAW_RECT PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+    PUSH SI
+    PUSH DI
+    PUSH BP
+
+    MOV BP, DX
+DR_ROW:
+    MOV CX, BX
+    PUSH SI
+DR_COL:
+    CALL PUT_PIXEL
+    INC CX
+    DEC SI
+    JNZ DR_COL
+    POP SI
+    INC DX
+    DEC DI
+    JNZ DR_ROW
+
+    MOV DX, BP
+    POP BP
+    POP DI
+    POP SI
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+DRAW_RECT ENDP
+
+
+; ------------------------------------------------------------
+; Paddle
+; ------------------------------------------------------------
+
+DRAW_PADDLE PROC
+    MOV BX, PADDLE_X
+    MOV DX, PADDLE_Y
+    MOV SI, PADDLE_W
+    MOV DI, PADDLE_H
+    MOV AL, PADDLE_COLOR
+    CALL DRAW_RECT
+    RET
+DRAW_PADDLE ENDP
+
+
+CLEAR_PADDLE PROC
+    MOV BX, PADDLE_X
+    MOV DX, PADDLE_Y
+    MOV SI, PADDLE_W
+    MOV DI, PADDLE_H
+    XOR AL, AL
+    CALL DRAW_RECT
+    RET
+CLEAR_PADDLE ENDP
+
+
+READ_INPUT PROC
+    MOV AH, 01H
+    INT 16H
+    JZ RI_DONE
+
+    MOV AH, 00H
+    INT 16H
+
+    CMP AL, 'q'
+    JE RI_QUIT
+    CMP AL, 'Q'
+    JE RI_QUIT
+
+    CMP AL, 'a'
+    JE RI_LEFT
+    CMP AL, 'A'
+    JE RI_LEFT
+    CMP AL, 'd'
+    JE RI_RIGHT
+    CMP AL, 'D'
+    JE RI_RIGHT
+
+    CMP AL, 00H
+    JNE RI_DONE
+    CMP AH, 4BH
+    JE RI_LEFT
+    CMP AH, 4DH
+    JE RI_RIGHT
+    JMP RI_DONE
+
+RI_LEFT:
+    CALL MOVE_PADDLE_LEFT
+    JMP RI_DONE
+
+RI_RIGHT:
+    CALL MOVE_PADDLE_RIGHT
+    JMP RI_DONE
+
+RI_QUIT:
+    MOV QUIT_FLAG, 1
+
+RI_DONE:
+    RET
+READ_INPUT ENDP
+
+
+; ------------------------------------------------------------
+; Shared paddle movement procedures
+; ------------------------------------------------------------
+
+MOVE_PADDLE_LEFT PROC
+    CALL CLEAR_PADDLE
+
+    MOV AX, PADDLE_X
+    SUB AX, PADDLE_SPEED
+
+    MOV BX, LEFT_WALL
+    INC BX
+
+    CMP AX, BX
+    JGE MPL_OK
+    MOV AX, BX
+
+MPL_OK:
+    MOV PADDLE_X, AX
+    CALL DRAW_PADDLE
+    RET
+MOVE_PADDLE_LEFT ENDP
+
+
+MOVE_PADDLE_RIGHT PROC
+    CALL CLEAR_PADDLE
+
+    MOV AX, PADDLE_X
+    ADD AX, PADDLE_SPEED
+
+    MOV BX, RIGHT_WALL
+    SUB BX, PADDLE_W
+
+    CMP AX, BX
+    JLE MPR_OK
+    MOV AX, BX
+
+MPR_OK:
+    MOV PADDLE_X, AX
+    CALL DRAW_PADDLE
+    RET
+MOVE_PADDLE_RIGHT ENDP
+
+
+; ------------------------------------------------------------
+; Serial communication: COM1 at I/O base 03F8h
+; 9600 baud, 8 data bits, no parity, 1 stop bit
+; ------------------------------------------------------------
+
+SERIAL_INIT PROC
+    PUSH AX
+    PUSH DX
+
+    MOV DX, 03F9H
+    XOR AL, AL
+    OUT DX, AL
+
+    MOV DX, 03FBH
+    MOV AL, 80H
+    OUT DX, AL
+
+    MOV DX, 03F8H
+    MOV AL, 0CH
+    OUT DX, AL
+
+    MOV DX, 03F9H
+    XOR AL, AL
+    OUT DX, AL
+
+    MOV DX, 03FBH
+    MOV AL, 03H
+    OUT DX, AL
+
+    MOV DX, 03FAH
+    MOV AL, 07H
+    OUT DX, AL
+
+    MOV DX, 03FCH
+    MOV AL, 0BH
+    OUT DX, AL
+
+    POP DX
+    POP AX
+    RET
+SERIAL_INIT ENDP
+
+
+SERIAL_SEND_CHAR PROC
+    ; Input: AL = character.
+    PUSH AX
+    PUSH DX
+
+    MOV AH, AL
+
+SSC_WAIT:
+    MOV DX, 03FDH
+    IN AL, DX
+    TEST AL, 20H
+    JZ SSC_WAIT
+
+    MOV DX, 03F8H
+    MOV AL, AH
+    OUT DX, AL
+
+    POP DX
+    POP AX
+    RET
+SERIAL_SEND_CHAR ENDP
+
+
+SERIAL_READ_CHAR PROC
+    PUSH DX
+
+    MOV DX, 03FDH
+    IN AL, DX
+    TEST AL, 01H
+    JZ SRC_NO_DATA
+
+    MOV DX, 03F8H
+    IN AL, DX
+    STC
+    POP DX
+    RET
+
+SRC_NO_DATA:
+    CLC
+    POP DX
+    RET
+SERIAL_READ_CHAR ENDP
+
+
+READ_SERIAL_INPUT PROC
+RSI_POLL:
+    CALL SERIAL_READ_CHAR
+    JNC RSI_DONE
+
+    MOV SERIAL_COMMAND, AL
+
+    CMP AL, 'L'
+    JE RSI_LEFT
+    CMP AL, 'R'
+    JE RSI_RIGHT
+    CMP AL, 'S'
+    JE RSI_POLL
+    JMP RSI_POLL
+
+RSI_LEFT:
+    CALL MOVE_PADDLE_LEFT
+    JMP RSI_POLL
+
+RSI_RIGHT:
+    CALL MOVE_PADDLE_RIGHT
+    JMP RSI_POLL
+
+RSI_DONE:
+    RET
+READ_SERIAL_INPUT ENDP
+
+
+SEND_SCORE_IF_CHANGED PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+
+    MOV AX, SCORE
+    CMP AX, LAST_SENT_SCORE
+    JE SSIC_DONE
+
+    MOV LAST_SENT_SCORE, AX
+
+    MOV AL, 'P'
+    CALL SERIAL_SEND_CHAR
+
+    MOV AX, SCORE
+    CALL SERIAL_SEND_NUMBER
+
+    MOV AL, 13
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 10
+    CALL SERIAL_SEND_CHAR
+
+SSIC_DONE:
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+SEND_SCORE_IF_CHANGED ENDP
+
+
+SERIAL_SEND_NUMBER PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+
+    XOR CX, CX
+    MOV BX, 10
+
+    CMP AX, 0
+    JNE SSN_DIVIDE
+
+    MOV AL, '0'
+    CALL SERIAL_SEND_CHAR
+    JMP SSN_DONE
+
+SSN_DIVIDE:
+    XOR DX, DX
+    DIV BX
+    PUSH DX
+    INC CX
+    CMP AX, 0
+    JNE SSN_DIVIDE
+
+SSN_PRINT:
+    POP DX
+    MOV AL, DL
+    ADD AL, '0'
+    CALL SERIAL_SEND_CHAR
+    LOOP SSN_PRINT
+
+SSN_DONE:
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+SERIAL_SEND_NUMBER ENDP
+
+
+SEND_STATE_PLAYING PROC
+    MOV AL, 'G'
+    CALL SERIAL_SEND_CHAR
+    MOV AL, '0'
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 13
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 10
+    CALL SERIAL_SEND_CHAR
+    RET
+SEND_STATE_PLAYING ENDP
+
+
+SEND_STATE_GAME_OVER PROC
+    MOV AL, 'G'
+    CALL SERIAL_SEND_CHAR
+    MOV AL, '1'
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 13
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 10
+    CALL SERIAL_SEND_CHAR
+    RET
+SEND_STATE_GAME_OVER ENDP
+
+
+SEND_STATE_WIN PROC
+    MOV AL, 'G'
+    CALL SERIAL_SEND_CHAR
+    MOV AL, '2'
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 13
+    CALL SERIAL_SEND_CHAR
+    MOV AL, 10
+    CALL SERIAL_SEND_CHAR
+    RET
+SEND_STATE_WIN ENDP
+
+
+; ------------------------------------------------------------
+; Ball
+; ------------------------------------------------------------
+
+DRAW_BALL PROC
+    ; Draw a small 5x5 circle instead of a square (01110/11111/...).
+    MOV BX, BALL_X
+    INC BX
+    MOV DX, BALL_Y
+    MOV SI, 3
+    MOV DI, 1
+    MOV AL, BALL_COLOR
+    CALL DRAW_RECT
+
+    MOV BX, BALL_X
+    MOV DX, BALL_Y
+    INC DX
+    MOV SI, 5
+    MOV DI, 3
+    MOV AL, BALL_COLOR
+    CALL DRAW_RECT
+
+    MOV BX, BALL_X
+    INC BX
+    MOV DX, BALL_Y
+    ADD DX, 4
+    MOV SI, 3
+    MOV DI, 1
+    MOV AL, BALL_COLOR
+    CALL DRAW_RECT
+    RET
+DRAW_BALL ENDP
+
+
+CLEAR_BALL PROC
+    MOV BX, BALL_X
+    MOV DX, BALL_Y
+    MOV SI, BALL_SIZE
+    MOV DI, BALL_SIZE
+    XOR AL, AL
+    CALL DRAW_RECT
+    RET
+CLEAR_BALL ENDP
+
+
+UPDATE_BALL PROC
+    CALL CLEAR_BALL
+
+    MOV AX, BALL_X
+    ADD AX, BALL_DX
+    MOV BALL_X, AX
+
+    MOV AX, BALL_Y
+    ADD AX, BALL_DY
+    MOV BALL_Y, AX
+
+    CALL CHECK_WALL_COLLISION
+    CALL CHECK_PADDLE_COLLISION
+    CALL CHECK_BLOCK_COLLISIONS
+
+    CMP GAME_OVER, 1
+    JE UB_DONE
+
+    CALL DRAW_BALL
+UB_DONE:
+    RET
+UPDATE_BALL ENDP
+
+
+CHECK_WALL_COLLISION PROC
+    MOV AX, BALL_X
+    CMP AX, LEFT_WALL
+    JG CWC_RIGHT
+
+    MOV AX, LEFT_WALL
+    INC AX
+    MOV BALL_X, AX
+    NEG BALL_DX
+
+CWC_RIGHT:
+    MOV AX, BALL_X
+    ADD AX, BALL_SIZE
+    CMP AX, RIGHT_WALL
+    JL CWC_TOP
+
+    MOV AX, RIGHT_WALL
+    SUB AX, BALL_SIZE
+    DEC AX
+    MOV BALL_X, AX
+    NEG BALL_DX
+
+CWC_TOP:
+    MOV AX, BALL_Y
+    CMP AX, TOP_WALL
+    JG CWC_BOTTOM
+
+    MOV AX, TOP_WALL
+    INC AX
+    MOV BALL_Y, AX
+    NEG BALL_DY
+
+CWC_BOTTOM:
+    MOV AX, BALL_Y
+    CMP AX, BOTTOM_LIMIT
+    JL CWC_DONE
+    MOV GAME_OVER, 1
+
+CWC_DONE:
+    RET
+CHECK_WALL_COLLISION ENDP
+
+
+CHECK_PADDLE_COLLISION PROC
+    MOV AX, BALL_DY
+    CMP AX, 0
+    JLE CPC_DONE
+
+    ; ball bottom >= paddle top
+    MOV AX, BALL_Y
+    ADD AX, BALL_SIZE
+    CMP AX, PADDLE_Y
+    JL CPC_DONE
+
+    ; ball top <= paddle bottom
+    MOV AX, PADDLE_Y
+    ADD AX, PADDLE_H
+    CMP BALL_Y, AX
+    JG CPC_DONE
+
+    ; ball right >= paddle left
+    MOV AX, BALL_X
+    ADD AX, BALL_SIZE
+    CMP AX, PADDLE_X
+    JL CPC_DONE
+
+    ; ball left <= paddle right
+    MOV AX, PADDLE_X
+    ADD AX, PADDLE_W
+    CMP BALL_X, AX
+    JG CPC_DONE
+
+    ; collision: place ball above paddle
+    MOV AX, PADDLE_Y
+    SUB AX, BALL_SIZE
+    DEC AX
+    MOV BALL_Y, AX
+    NEG BALL_DY
+
+    INC SCORE
+
+    MOV AX, BALL_X
+    ADD AX, 2
+    MOV BX, PADDLE_X
+    MOV DX, PADDLE_W
+    SHR DX, 1
+    ADD BX, DX
+    CMP AX, BX
+    JL CPC_FORCE_LEFT
+
+    MOV AX, BALL_DX
+    CMP AX, 0
+    JG CPC_DONE
+    NEG BALL_DX
+    JMP CPC_DONE
+
+CPC_FORCE_LEFT:
+    MOV AX, BALL_DX
+    CMP AX, 0
+    JL CPC_DONE
+    NEG BALL_DX
+
+CPC_DONE:
+    RET
+CHECK_PADDLE_COLLISION ENDP
+
+
+; ------------------------------------------------------------
+; Blocks
+; ------------------------------------------------------------
+
+INIT_BLOCKS PROC
+    MOV AH, 00H
+    INT 1AH
+    MOV RANDOM_SEED, DX
+    OR DX, DX
+    JNZ IB_SEEDED
+    MOV RANDOM_SEED, 1
+IB_SEEDED:
+    XOR SI, SI
+IB_LOOP:
+    CALL RANDOM_1_TO_5
+    MOV BLOCK_HP[SI], AL
+    MOV BLOCK_ACTIVE[SI], 1
+    INC SI
+    CMP SI, BLOCK_COUNT
+    JL IB_LOOP
+    RET
+INIT_BLOCKS ENDP
+
+
+RANDOM_1_TO_5 PROC
+    PUSH BX
+    PUSH DX
+
+    MOV AX, RANDOM_SEED
+    MOV BX, 25173
+    MUL BX
+    ADD AX, 13849
+    MOV RANDOM_SEED, AX
+    XOR DX, DX
+    MOV BX, 5
+    DIV BX
+    MOV AL, DL
+    INC AL
+
+    POP DX
+    POP BX
+    RET
+RANDOM_1_TO_5 ENDP
+
+
+GET_BLOCK_COLOR PROC
+    CMP AL, 1
+    JE GBC_1
+    CMP AL, 2
+    JE GBC_2
+    CMP AL, 3
+    JE GBC_3
+    CMP AL, 4
+    JE GBC_4
+    MOV AL, 0CH
+    RET
+GBC_1:
+    MOV AL, 0EH
+    RET
+GBC_2:
+    MOV AL, 0AH
+    RET
+GBC_3:
+    MOV AL, 0BH
+    RET
+GBC_4:
+    MOV AL, 09H
+    RET
+GET_BLOCK_COLOR ENDP
+
+
+DRAW_ALL_BLOCKS PROC
+    XOR BP, BP
+DAB_LOOP:
+    CMP DS:BLOCK_ACTIVE[BP], 0
+    JE DAB_NEXT
+
+    MOV SI, BP
+    SHL SI, 1
+
+    MOV BX, BLOCK_X[SI]
+    MOV DX, BLOCK_Y[SI]
+    MOV SI, BLOCK_W
+    MOV DI, BLOCK_H
+    MOV AL, DS:BLOCK_HP[BP]
+    CALL GET_BLOCK_COLOR
+    CALL DRAW_RECT
+    CALL DRAW_BLOCK_NUMBER
+
+DAB_NEXT:
+    INC BP
+    CMP BP, BLOCK_COUNT
+    JL DAB_LOOP
+    RET
+DRAW_ALL_BLOCKS ENDP
+
+
+CLEAR_ONE_BLOCK PROC
+    PUSH SI
+    MOV SI, BP
+    SHL SI, 1
+    MOV BX, BLOCK_X[SI]
+    MOV DX, BLOCK_Y[SI]
+    MOV SI, BLOCK_W
+    MOV DI, BLOCK_H
+    XOR AL, AL
+    CALL DRAW_RECT
+    POP SI
+    RET
+CLEAR_ONE_BLOCK ENDP
+
+
+DRAW_ONE_BLOCK PROC
+    PUSH SI
+    MOV SI, BP
+    SHL SI, 1
+    MOV BX, BLOCK_X[SI]
+    MOV DX, BLOCK_Y[SI]
+    MOV SI, BLOCK_W
+    MOV DI, BLOCK_H
+    MOV AL, DS:BLOCK_HP[BP]
+    CALL GET_BLOCK_COLOR
+    CALL DRAW_RECT
+    CALL DRAW_BLOCK_NUMBER
+    POP SI
+    RET
+DRAW_ONE_BLOCK ENDP
+
+
+DRAW_BLOCK_NUMBER PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+    PUSH SI
+    PUSH DI
+    PUSH BP
+
+    XOR AX, AX
+    MOV AL, DS:BLOCK_HP[BP]
+    DEC AL
+    MOV BL, 7
+    MUL BL
+    MOV DI, AX
+
+    MOV SI, BP
+    SHL SI, 1
+    MOV BX, BLOCK_X[SI]
+    ADD BX, 17
+    MOV DX, BLOCK_Y[SI]
+
+    MOV BP, 7
+DBN_ROW:
+    MOV AH, DS:DIGIT_PATTERNS[DI]
+    MOV CX, BX
+    MOV SI, 5
+
+DBN_COL:
+    TEST AH, 10H
+    JZ DBN_SKIP_PIXEL
+    MOV AL, 0FH
+    CALL PUT_PIXEL
+
+DBN_SKIP_PIXEL:
+    SHL AH, 1
+    INC CX
+    DEC SI
+    JNZ DBN_COL
+
+    INC DI
+    INC DX
+    DEC BP
+    JNZ DBN_ROW
+
+    POP BP
+    POP DI
+    POP SI
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+DRAW_BLOCK_NUMBER ENDP
+
+
+CHECK_BLOCK_COLLISIONS PROC
+    XOR BP, BP
+
+CBC_LOOP:
+    CMP DS:BLOCK_ACTIVE[BP], 0
+    JE CBC_NEXT
+
+    MOV SI, BP
+    SHL SI, 1
+
+    MOV AX, BALL_X
+    ADD AX, BALL_SIZE
+    CMP AX, BLOCK_X[SI]
+    JL CBC_NEXT
+
+    MOV AX, BLOCK_X[SI]
+    ADD AX, BLOCK_W
+    CMP BALL_X, AX
+    JG CBC_NEXT
+
+    MOV AX, BALL_Y
+    ADD AX, BALL_SIZE
+    CMP AX, BLOCK_Y[SI]
+    JL CBC_NEXT
+
+    MOV AX, BLOCK_Y[SI]
+    ADD AX, BLOCK_H
+    CMP BALL_Y, AX
+    JG CBC_NEXT
+
+    CALL CLEAR_ONE_BLOCK
+    DEC DS:BLOCK_HP[BP]
+    CMP DS:BLOCK_HP[BP], 0
+    JNE CBC_REDRAW
+
+    MOV DS:BLOCK_ACTIVE[BP], 0
+    JMP CBC_BOUNCE
+
+CBC_REDRAW:
+    CALL DRAW_ONE_BLOCK
+
+CBC_BOUNCE:
+    NEG BALL_DY
+    JMP CBC_DONE
+
+CBC_NEXT:
+    INC BP
+    CMP BP, BLOCK_COUNT
+    JL CBC_LOOP
+
+CBC_DONE:
+    RET
+CHECK_BLOCK_COLLISIONS ENDP
+
+
+; ------------------------------------------------------------
+; Score and text
+; ------------------------------------------------------------
+
+
+
+
+DRAW_SCORE PROC
+    MOV AH, 02H
+    MOV BH, 0
+    MOV DH, 1
+    MOV DL, 2
+    INT 10H
+
+    LEA DX, SCORE_MSG
+    MOV AH, 09H
+    INT 21H
+
+    MOV AX, SCORE
+    CALL PRINT_NUMBER
+    RET
+DRAW_SCORE ENDP
+
+
+PRINT_NUMBER PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+
+    XOR CX, CX
+    MOV BX, 10
+
+    CMP AX, 0
+    JNE PN_DIVIDE
+    MOV DL, '0'
+    MOV AH, 02H
+    INT 21H
+    JMP PN_DONE
+
+PN_DIVIDE:
+    XOR DX, DX
+    DIV BX
+    PUSH DX
+    INC CX
+    CMP AX, 0
+    JNE PN_DIVIDE
+
+PN_PRINT:
+    POP DX
+    ADD DL, '0'
+    MOV AH, 02H
+    INT 21H
+    LOOP PN_PRINT
+
+PN_DONE:
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+PRINT_NUMBER ENDP
+
+
+CHECK_WIN PROC
+    MOV AX, SCORE
+    CMP AX, WIN_SCORE
+    JL CW_DONE
+    MOV WIN_FLAG, 1
+CW_DONE:
+    RET
+CHECK_WIN ENDP
+
+
+SHOW_GAME_OVER PROC
+    CALL CLEAR_SCREEN
+    MOV AH, 02H
+    MOV BH, 0
+    MOV DH, 12
+    MOV DL, 7
+    INT 10H
+    LEA DX, GAME_OVER_MSG
+    MOV AH, 09H
+    INT 21H
+    MOV AH, 00H
+    INT 16H
+    RET
+SHOW_GAME_OVER ENDP
+
+
+SHOW_WIN PROC
+    CALL CLEAR_SCREEN
+    MOV AH, 02H
+    MOV BH, 0
+    MOV DH, 12
+    MOV DL, 9
+    INT 10H
+    LEA DX, WIN_MSG
+    MOV AH, 09H
+    INT 21H
+    MOV AH, 00H
+    INT 16H
+    RET
+SHOW_WIN ENDP
+
+
+FRAME_DELAY PROC
+    MOV AH, 86H
+    XOR CX, CX
+    MOV DX, 20000
+    INT 15H
+    RET
+FRAME_DELAY ENDP
+
+END MAIN
